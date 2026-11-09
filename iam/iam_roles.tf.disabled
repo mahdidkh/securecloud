@@ -1,0 +1,129 @@
+# =====================================================================
+#  Roles IAM a moindre privilege (cahier des charges, section IAM).
+#  DESACTIVE dans le lab AWS Academy (creation de roles interdite : on y utilise LabRole).
+#  A activer dans un compte AWS normal : renommer en iam_roles.tf et remplacer
+#  data.aws_iam_role.lab par ces roles dans phase2.tf.
+# =====================================================================
+
+variable "gitlab_project_path" {
+  description = "Chemin du projet GitLab, ex: monequipe/securecloud"
+  type        = string
+  default     = "monequipe/securecloud"
+}
+
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# 1. GitLab CI/CD : pousser sur ECR, mettre a jour ECS, publier le modele
+resource "aws_iam_openid_connect_provider" "gitlab" {
+  url            = "https://gitlab.com"
+  client_id_list = ["https://gitlab.com"]
+}
+
+data "aws_iam_policy_document" "gitlab_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.gitlab.arn]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "gitlab.com:sub"
+      values   = ["project_path:${var.gitlab_project_path}:ref_type:branch:ref:main"]
+    }
+  }
+}
+
+resource "aws_iam_role" "gitlab_ci" {
+  name               = "${var.project}-gitlab-ci"
+  assume_role_policy = data.aws_iam_policy_document.gitlab_assume.json
+}
+
+resource "aws_iam_role_policy" "gitlab_ci" {
+  role = aws_iam_role.gitlab_ci.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = "*" },
+      {
+        Effect   = "Allow"
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"]
+        Resource = [for r in aws_ecr_repository.p2 : r.arn]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ecs:UpdateService"]
+        Resource = [aws_ecs_service.ml_service.id, aws_ecs_service.dash_backend.id, aws_ecs_service.dash_frontend.id]
+      },
+      { Effect = "Allow", Action = ["s3:PutObject"], Resource = "arn:aws:s3:::${local.model_bucket}/model/*" }
+    ]
+  })
+}
+
+# 2. ECS task execution role : tirer les images, ecrire les logs
+resource "aws_iam_role" "ecs_execution" {
+  name               = "${var.project}-ecs-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+resource "aws_iam_role_policy_attachment" "ecs_execution" {
+  role       = aws_iam_role.ecs_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# 3. ECS task role du dashboard backend : lire UNIQUEMENT les evenements
+resource "aws_iam_role" "task_dashboard" {
+  name               = "${var.project}-task-dashboard"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+resource "aws_iam_role_policy" "task_dashboard" {
+  role = aws_iam_role.task_dashboard.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:aws:s3:::${local.events_bucket}" },
+      { Effect = "Allow", Action = ["s3:GetObject"], Resource = "arn:aws:s3:::${local.events_bucket}/raw/*" }
+    ]
+  })
+}
+
+# 4. ML task role : lire UNIQUEMENT le modele
+resource "aws_iam_role" "task_ml" {
+  name               = "${var.project}-task-ml"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+resource "aws_iam_role_policy" "task_ml" {
+  role = aws_iam_role.task_ml.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::${local.model_bucket}/model/*" }
+    ]
+  })
+}
+
+# 5. Role d'entrainement ML (hors production) : ecrire le modele, lire les evenements
+resource "aws_iam_role" "ml_training" {
+  name = "${var.project}-ml-training"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = "arn:aws:iam::${local.account_id}:root" } }]
+  })
+}
+resource "aws_iam_role_policy" "ml_training" {
+  role = aws_iam_role.ml_training.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["s3:PutObject"], Resource = "arn:aws:s3:::${local.model_bucket}/model/*" },
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:ListBucket"], Resource = ["arn:aws:s3:::${local.events_bucket}", "arn:aws:s3:::${local.events_bucket}/raw/*"] }
+    ]
+  })
+}

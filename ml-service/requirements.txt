@@ -1,0 +1,6 @@
+fastapi==0.162.2
+uvicorn==0.54.0
+numpy==2.5.4
+scikit-learn==1.9.1
+joblib==1.6.0
+boto3==1.43.126

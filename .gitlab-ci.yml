@@ -1,0 +1,103 @@
+# SecureCloud AI - DevSecOps pipeline
+# CI/CD variables to define in GitLab (Settings > CI/CD > Variables, masked):
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN  (lab credentials: refresh each session)
+#   MODEL_BUCKET   (example: secureapp-ml-models-123456789012)
+stages: [secrets, sast, sca, validate, build, image-scan, push, deploy]
+
+variables:
+  AWS_DEFAULT_REGION: us-east-1
+  PROJECT: secureapp
+  SERVICES: "ml-service dashboard-backend dashboard-frontend"
+  DOCKER_TLS_CERTDIR: "/certs"
+  TRIVY_NO_PROGRESS: "true"
+
+secret-scan:
+  stage: secrets
+  image:
+    name: zricethezav/gitleaks:latest
+    entrypoint: [""]
+  script:
+    - gitleaks detect --source . --no-banner --redact --verbose
+
+sast:
+  stage: sast
+  image: semgrep/semgrep:latest
+  script:
+    - semgrep scan --config auto --severity ERROR --error .
+
+sca:
+  stage: sca
+  image: python:3.12-slim
+  allow_failure: true        # switch to false once the baseline is clean
+  script:
+    - pip install --quiet pip-audit
+    - for f in ml/requirements.txt ml-service/requirements.txt dashboard-backend/requirements.txt; do pip-audit -r "$f"; done
+
+ml-validate:
+  stage: validate
+  image: python:3.12-slim
+  script:
+    - pip install --quiet -r ml/requirements.txt -r ml-service/requirements.txt -r dashboard-backend/requirements.txt pytest "moto[s3]"
+    - cd ml && python generate_dataset.py --out dataset.csv
+    - python train.py --data dataset.csv --out ../model.joblib --metrics ../metrics.json --min-f1 0.80 --min-recall 0.85
+    - cd .. && MODEL_PATH=model.joblib pytest tests -q
+  artifacts:
+    paths: [model.joblib, metrics.json]
+    expire_in: 1 week
+
+build-images:
+  stage: build
+  image: docker:27
+  services: ["docker:27-dind"]
+  script:
+    - for svc in $SERVICES; do docker build -t "$svc:$CI_COMMIT_SHORT_SHA" "$svc"; docker save "$svc:$CI_COMMIT_SHORT_SHA" -o "$svc.tar"; done
+  artifacts:
+    paths: ["*.tar"]
+    expire_in: 1 hour
+
+trivy-image-scan:
+  stage: image-scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  needs: [build-images]
+  script:
+    - for svc in $SERVICES; do trivy image --input "$svc.tar" --severity CRITICAL --ignore-unfixed --exit-code 1; done
+
+push-ecr:
+  stage: push
+  image: docker:27
+  services: ["docker:27-dind"]
+  needs: [trivy-image-scan, build-images]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - apk add --no-cache aws-cli
+  script:
+    - ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+    - REGISTRY="$ACCOUNT.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com"
+    - aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+    - |
+      for svc in $SERVICES; do
+        docker load -i "$svc.tar"
+        docker tag "$svc:$CI_COMMIT_SHORT_SHA" "$REGISTRY/$PROJECT/$svc:latest"
+        docker tag "$svc:$CI_COMMIT_SHORT_SHA" "$REGISTRY/$PROJECT/$svc:$CI_COMMIT_SHORT_SHA"
+        docker push "$REGISTRY/$PROJECT/$svc:latest"
+        docker push "$REGISTRY/$PROJECT/$svc:$CI_COMMIT_SHORT_SHA"
+      done
+
+deploy:
+  stage: deploy
+  image:
+    name: amazon/aws-cli:latest
+    entrypoint: [""]
+  needs: [push-ecr, ml-validate]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    # the model is published only after the quality gate passed (ml-validate)
+    - aws s3 cp model.joblib "s3://$MODEL_BUCKET/model/model.joblib"
+    - |
+      for svc in $SERVICES; do
+        aws ecs update-service --cluster "$PROJECT-cluster" --service "$svc" --force-new-deployment > /dev/null
+      done

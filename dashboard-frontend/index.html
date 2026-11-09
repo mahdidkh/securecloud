@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecureCloud AI - Security dashboard</title>
+<style>
+  :root { --bg:#f6f8fa; --card:#fff; --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --ok:#0f6e56; --warn:#b45309; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f26; --ink:#e5e7eb; --muted:#9ca3af; --line:#2b323b; --ok:#5dcaa5; --warn:#f0a35a; --bad:#f08080; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:18px; margin:0; } .muted { color:var(--muted); font-size:13px; }
+  main { padding:20px 24px; max-width:1100px; margin:0 auto; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .kpi b { display:block; font-size:26px; margin-top:4px; }
+  h2 { font-size:15px; margin:22px 0 8px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:600; }
+  .pill { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; min-width:80px; } .bar i { display:block; height:100%; }
+  .scroll { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header><h1>SecureCloud AI - Security dashboard</h1><span class="muted" id="status">Loading...</span></header>
+<main>
+  <div class="kpis">
+    <div class="card kpi"><span class="muted">Events (last 6 h)</span><b id="k-events">-</b></div>
+    <div class="card kpi"><span class="muted">Windows analysed</span><b id="k-windows">-</b></div>
+    <div class="card kpi"><span class="muted">Anomalous windows</span><b id="k-anom">-</b></div>
+    <div class="card kpi"><span class="muted">Highest risk score</span><b id="k-risk">-</b></div>
+  </div>
+  <p class="muted" id="model"></p>
+  <h2>Risk by 5-minute window</h2>
+  <div class="scroll"><table><thead><tr><th>Window start (UTC)</th><th>Events</th><th>GuardDuty</th><th>Max severity</th><th>SG changes</th><th>Risk</th><th>Verdict</th></tr></thead><tbody id="windows"></tbody></table></div>
+  <h2>Latest events</h2>
+  <div class="scroll"><table><thead><tr><th>Time (UTC)</th><th>Source</th><th>Type</th><th>Event</th><th>Severity</th></tr></thead><tbody id="events"></tbody></table></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = t => t ? t.replace("T"," ").slice(0,19) : "-";
+async function j(path) { const r = await fetch(path); if (!r.ok) throw new Error(path + " " + r.status); return r.json(); }
+async function refresh() {
+  try {
+    const [s, w, e] = await Promise.all([j("/dashboard-api/summary"), j("/dashboard-api/windows"), j("/dashboard-api/events?limit=25")]);
+    $("k-events").textContent = s.events_total; $("k-windows").textContent = s.windows_total;
+    $("k-anom").textContent = s.anomalous_windows; $("k-anom").className = s.anomalous_windows ? "bad" : "ok";
+    $("k-risk").textContent = s.max_risk.toFixed(2);
+    $("model").textContent = "Model version: " + (s.model_version || "n/a");
+    $("windows").innerHTML = w.windows.map(x => {
+      const m = x.ml, f = x.features, risk = m ? m.risk : 0;
+      const color = !m ? "var(--muted)" : m.is_anomaly ? "var(--bad)" : risk > 0.3 ? "var(--warn)" : "var(--ok)";
+      const verdict = !m ? '<span class="muted">no score</span>' : m.is_anomaly ? '<span class="pill bad">ANOMALY</span> <span class="muted">' + esc(m.reasons.join("; ")) + '</span>' : '<span class="pill ok">normal</span>';
+      return "<tr><td>" + fmt(x.start) + "</td><td>" + f.event_count + "</td><td>" + f.guardduty_count + "</td><td>" + f.max_severity + "</td><td>" + f.sg_change_count +
+             '</td><td><div class="bar"><i style="width:' + Math.round(risk*100) + "%;background:" + color + '"></i></div></td><td>' + verdict + "</td></tr>";
+    }).join("") || '<tr><td colspan="7" class="muted">No events yet.</td></tr>';
+    $("events").innerHTML = e.map(x => "<tr><td>" + fmt(x.time) + "</td><td>" + esc(x.source) + "</td><td>" + esc(x.type) + "</td><td>" + esc(x.event_name) + "</td><td>" + (x.severity ?? "") + "</td></tr>").join("") || '<tr><td colspan="5" class="muted">No events yet.</td></tr>';
+    $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (err) { $("status").textContent = "Error: " + err.message; }
+}
+refresh(); setInterval(refresh, 15000);
+</script>
+</body>
+</html>

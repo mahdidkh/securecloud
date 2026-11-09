@@ -1,0 +1,10 @@
+dataset.csv
+model.joblib
+metrics.json
+services.zip
+*.pem
+*.tfstate*
+.terraform/
+terraform.tfvars
+__pycache__/
+.venv/
