@@ -81,7 +81,7 @@ jobs:
       - name: Run ML validation script
         run: |
           if [ -f ml/train.py ]; then
-            python ml/train.py --validate
+            python ml/train.py --min-f1 0.5 --min-recall 0.5
           else
             echo "No ML training script found, skipping validation"
           fi
