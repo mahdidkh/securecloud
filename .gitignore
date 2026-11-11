@@ -8,3 +8,8 @@ services.zip
 terraform.tfvars
 __pycache__/
 .venv/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite3

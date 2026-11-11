@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecureCloud AI - Security Dashboard & Attack Storytelling</title>
+<style>
+  :root {
+    --bg:#f6f8fa; --card:#ffffff; --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb;
+    --ok:#0f6e56; --warn:#b45309; --bad:#b91c1c; --crit:#7f1d1d; --info:#1d4ed8;
+    --card-accent:#f9fafb; --highlight:#eff6ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#111418; --card:#1a1f26; --ink:#e5e7eb; --muted:#9ca3af; --line:#2b323b;
+      --ok:#5dcaa5; --warn:#f0a35a; --bad:#f08080; --crit:#f87171; --info:#60a5fa;
+      --card-accent:#222831; --highlight:#1e293b;
+    }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:18px; margin:0; } .muted { color:var(--muted); font-size:13px; }
+  main { padding:20px 24px; max-width:1150px; margin:0 auto; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .kpi b { display:block; font-size:26px; margin-top:4px; }
+  h2 { font-size:16px; margin:24px 0 10px; display:flex; align-items:center; gap:8px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:600; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.3px; }
+  .pill-open { background:rgba(185,28,28,0.12); color:var(--bad); }
+  .pill-investigating { background:rgba(180,83,9,0.12); color:var(--warn); }
+  .pill-resolved { background:rgba(15,110,86,0.12); color:var(--ok); }
+  .pill-fp { background:rgba(107,114,128,0.15); color:var(--muted); }
+  .sev-CRITICAL { background:rgba(127,29,29,0.15); color:var(--crit); border:1px solid var(--crit); }
+  .sev-HIGH { background:rgba(185,28,28,0.12); color:var(--bad); }
+  .sev-MEDIUM { background:rgba(180,83,9,0.12); color:var(--warn); }
+  .sev-LOW { background:rgba(15,110,86,0.12); color:var(--ok); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; min-width:80px; } .bar i { display:block; height:100%; }
+  .scroll { overflow-x:auto; }
+
+  /* Incident Storyboard Styles */
+  .incident-card { margin-bottom:16px; border:1px solid var(--line); border-radius:10px; background:var(--card); overflow:hidden; }
+  .incident-header { padding:14px 16px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:var(--card-accent); border-bottom:1px solid var(--line); }
+  .incident-title { font-size:15px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .incident-badges { display:flex; align-items:center; gap:8px; }
+  .incident-body { padding:16px; }
+  .entity-bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; font-size:12px; }
+  .entity-chip { padding:3px 8px; border-radius:6px; background:var(--highlight); border:1px solid var(--line); color:var(--ink); }
+  .story-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; margin-top:14px; }
+  .story-block { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .story-block h3 { margin:0 0 6px 0; font-size:13px; font-weight:600; color:var(--ink); display:flex; align-items:center; gap:6px; }
+  .story-block p { margin:0; font-size:12.5px; line-height:1.5; color:var(--ink); }
+  .story-block ul { margin:4px 0 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; }
+
+  /* Timeline Styles */
+  .timeline { position:relative; margin:16px 0 10px 10px; padding-left:22px; border-left:2px solid var(--line); }
+  .tl-step { position:relative; margin-bottom:16px; }
+  .tl-dot { position:absolute; left:-28px; top:2px; width:10px; height:10px; border-radius:50%; background:var(--info); border:2px solid var(--card); }
+  .tl-time { font-size:11px; font-weight:600; color:var(--muted); margin-bottom:2px; }
+  .tl-desc { font-size:13px; font-weight:600; color:var(--ink); }
+  .tl-meta { font-size:12px; color:var(--muted); margin-top:2px; }
+  .tl-ref { font-size:11px; font-family:monospace; color:var(--muted); margin-top:2px; background:rgba(0,0,0,0.03); padding:2px 6px; border-radius:4px; display:inline-block; }
+
+  /* Controls */
+  select.status-select { font-size:12px; font-weight:600; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  .btn-sm { font-size:11px; padding:3px 8px; border-radius:4px; border:1px solid var(--line); background:var(--card); cursor:pointer; color:var(--ink); }
+  .btn-ai {
+    font-size:12px; font-weight:600; padding:6px 14px; border-radius:6px;
+    border:1px solid #2563eb; background:#2563eb; color:#ffffff; cursor:pointer;
+    display:inline-flex; align-items:center; gap:6px; transition:background 0.15s ease;
+  }
+  .btn-ai:hover { background:#1d4ed8; }
+  .btn-ai:disabled { opacity:0.6; cursor:not-allowed; }
+  .ai-disclaimer {
+    display:flex; align-items:flex-start; gap:8px; padding:10px 14px; border-radius:8px;
+    background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.25);
+    font-size:12px; margin-bottom:14px; color:var(--ink); line-height:1.45;
+  }
+  .stage-card {
+    background:var(--bg); border:1px solid var(--line); border-radius:8px;
+    padding:10px 14px; margin-bottom:8px;
+  }
+  .stage-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+  .stage-badge {
+    display:inline-block; font-size:11px; font-weight:600; padding:2px 8px;
+    border-radius:4px; background:rgba(99,102,241,0.12); color:#4f46e5;
+  }
+  .mitre-card {
+    background:var(--bg); border:1px solid var(--line); border-radius:8px;
+    padding:10px 14px; margin-bottom:8px;
+  }
+  .eid-tag {
+    display:inline-block; font-family:monospace; font-size:11px;
+    padding:2px 6px; border-radius:4px; background:rgba(0,0,0,0.06);
+    margin:2px 4px 2px 0; color:var(--muted); border:1px solid var(--line);
+  }
+  .limitations-box {
+    background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.3);
+    border-radius:8px; padding:12px 14px; font-size:12.5px; margin-top:14px;
+  }
+  .limitations-box h3 { margin:0 0 6px 0; font-size:13px; font-weight:600; color:var(--warn); }
+  .limitations-box ul { margin:4px 0 0 0; padding-left:18px; }
+  .checklist label { display:block; margin:4px 0; font-size:12.5px; cursor:pointer; }
+  .checklist input { margin-right:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SecureCloud AI - Security Dashboard</h1>
+  <span class="muted" id="status">Loading...</span>
+</header>
+<main>
+  <!-- KPI Metrics -->
+  <div class="kpis">
+    <div class="card kpi"><span class="muted">Events (last 6 h)</span><b id="k-events">-</b></div>
+    <div class="card kpi"><span class="muted">Windows analysed</span><b id="k-windows">-</b></div>
+    <div class="card kpi"><span class="muted">Anomalous windows</span><b id="k-anom">-</b></div>
+    <div class="card kpi"><span class="muted">Correlated Incidents</span><b id="k-incidents" class="bad">0</b></div>
+    <div class="card kpi"><span class="muted">Highest risk score</span><b id="k-risk">-</b></div>
+  </div>
+  <p class="muted" id="model"></p>
+
+  <!-- AI Attack Storyboard Section -->
+  <h2>
+    <span>🛡️ AI Attack Storytelling & Incident Reconstruction</span>
+    <span class="muted" style="font-size:12px;font-weight:normal;">(Correlated Multi-stage Threat Chains)</span>
+  </h2>
+  <div id="incidents-container">
+    <div class="card muted" style="text-align:center;padding:24px;">Analyzing telemetry for correlated attack patterns...</div>
+  </div>
+
+  <!-- 5-Minute Window Telemetry -->
+  <h2>Risk by 5-minute window</h2>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Window start (UTC)</th><th>Events</th><th>GuardDuty</th><th>Max severity</th><th>SG changes</th><th>Risk</th><th>Verdict</th></tr>
+      </thead>
+      <tbody id="windows"></tbody>
+    </table>
+  </div>
+
+  <!-- Recent Events Table -->
+  <h2>Latest events</h2>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Time (UTC)</th><th>Source</th><th>Type</th><th>Event</th><th>Severity</th></tr>
+      </thead>
+      <tbody id="events"></tbody>
+    </table>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = t => t ? t.replace("T"," ").slice(0,19) : "-";
+
+// Track expanded card states across auto-refresh
+const expandedIncidents = new Set();
+const storyCache = new Map();
+
+async function j(path, options) {
+  const r = await fetch(path, options);
+  if (!r.ok) throw new Error(path + " " + r.status);
+  return r.json();
+}
+
+async function updateIncidentStatus(incId, newStatus) {
+  try {
+    const note = prompt("Enter an analyst triage note (optional):", "Status changed to " + newStatus) ?? ("Status updated to " + newStatus);
+    $("status").textContent = "Updating " + incId + "...";
+    await j("/dashboard-api/incidents/" + incId + "/status", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: newStatus, note: note }),
+    });
+    storyCache.delete(incId);
+    loadAuditTrail(incId);
+    await refresh();
+  } catch (err) {
+    alert("Failed to update status: " + err.message);
+  }
+}
+
+async function loadAuditTrail(incId) {
+  const container = $("audit-trail-" + incId);
+  if (!container) return;
+  try {
+    const decisions = await j("/dashboard-api/incidents/" + incId + "/audit-trail");
+    if (!decisions || decisions.length === 0) {
+      container.innerHTML = '<span class="muted" style="font-size:12px;">No analyst actions recorded yet. Current status: OPEN.</span>';
+      return;
+    }
+    container.innerHTML = decisions.map(d => `
+      <div style="font-size:12px; margin-bottom:6px; padding:6px 10px; background:var(--card); border:1px solid var(--line); border-radius:6px;">
+        <span class="muted">${fmt(d.timestamp)}</span> • 
+        <b>${esc(d.analyst_id)}</b> transitioned status to <span class="pill pill-${d.new_status.toLowerCase()}">${esc(d.new_status)}</span>
+        ${d.note ? `<div style="margin-top:2px; color:var(--ink);">↳ <i>"${esc(d.note)}"</i></div>` : ""}
+      </div>
+    `).join("");
+  } catch (err) {
+    container.innerHTML = '<span class="muted" style="font-size:12px;">Audit trail unavailable.</span>';
+  }
+}
+
+async function toggleIncident(incId) {
+  const bodyEl = $("inc-body-" + incId);
+  const iconEl = $("inc-icon-" + incId);
+  if (!bodyEl) return;
+
+  if (expandedIncidents.has(incId)) {
+    expandedIncidents.delete(incId);
+    bodyEl.style.display = "none";
+    if (iconEl) iconEl.textContent = "▶";
+  } else {
+    expandedIncidents.add(incId);
+    bodyEl.style.display = "block";
+    if (iconEl) iconEl.textContent = "▼";
+    if (!storyCache.has(incId)) {
+      bodyEl.innerHTML = '<p class="muted">Loading full AI attack investigation story...</p>';
+      try {
+        const story = await j("/dashboard-api/incidents/" + incId);
+        storyCache.set(incId, story);
+        renderIncidentStory(incId, story);
+      } catch (e) {
+        bodyEl.innerHTML = '<p class="bad">Error loading story: ' + esc(e.message) + '</p>';
+      }
+    } else {
+      renderIncidentStory(incId, storyCache.get(incId));
+    }
+  }
+}
+
+async function generateAiStory(incId) {
+  const btn = $("btn-ai-" + incId);
+  const bodyEl = $("inc-body-" + incId);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Generating AI Story with Groq...";
+  }
+  try {
+    const res = await fetch("/dashboard-api/incidents/" + incId + "/ai-story?force_refresh=true", {
+      method: "POST"
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error("HTTP " + res.status + ": " + errText);
+    }
+    const aiStory = await res.json();
+    storyCache.set(incId, aiStory);
+    renderIncidentStory(incId, aiStory);
+  } catch (err) {
+    alert("Groq AI Story Generation Error: " + err.message);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🤖 Generate AI Story (Groq)";
+    }
+  }
+}
+
+function renderIncidentStory(incId, story) {
+  const bodyEl = $("inc-body-" + incId);
+  if (!bodyEl) return;
+
+  // Check if this is an AI-generated story from Groq
+  if (story.executive_summary) {
+    const meta = story.metadata || {};
+    const stages = story.attack_stages || [];
+    const mitre = story.mitre_analysis || [];
+    const timelineExpl = story.timeline_explanation || [];
+    const steps = story.recommended_investigation_steps || [];
+    const limits = story.limitations || [];
+
+    bodyEl.innerHTML = `
+      <!-- Action Bar & AI Label -->
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <button id="btn-ai-${incId}" class="btn-ai" onclick="generateAiStory('${incId}')">⚡ Regenerate AI Story (Groq)</button>
+        <span class="muted" style="font-size:11px;">Powered by Groq • Model: ${esc(meta.model || 'llama-3.3-70b-versatile')}</span>
+      </div>
+
+      <div class="ai-disclaimer">
+        <span style="font-size:16px;">🤖</span>
+        <div>
+          <b>AI-Generated Attack Analysis (Groq LLaMA 3.3 70B)</b><br>
+          <span class="muted">Strict epistemic integrity enforced: all event claims cross-referenced with raw telemetry. Hypotheses represent analytical leads for SOC triage, not confirmed convictions.</span>
+        </div>
+      </div>
+
+      <!-- Entity & Model Metadata Bar -->
+      <div class="entity-bar">
+        <span class="entity-chip"><b>AI Confidence:</b> <span style="text-transform:uppercase;font-weight:700;">${esc(story.confidence)}</span></span>
+        <span class="entity-chip"><b>Provider:</b> Groq Inference Engine</span>
+        ${meta.model ? `<span class="entity-chip"><b>Model:</b> ${esc(meta.model)}</span>` : ""}
+        ${meta.generated_at ? `<span class="entity-chip"><b>Analyzed:</b> ${esc(meta.generated_at)}</span>` : ""}
+      </div>
+
+      <!-- Section A: Executive Summary & Attack Hypothesis -->
+      <div class="story-grid">
+        <div class="story-block" style="grid-column: 1 / -1; background:var(--card-accent);">
+          <h3>Executive Summary</h3>
+          <p>${esc(story.executive_summary)}</p>
+        </div>
+
+        <div class="story-block">
+          <h3>Attack Hypothesis (Attacker Intent)</h3>
+          <p>${esc(story.attack_hypothesis)}</p>
+        </div>
+
+        <div class="story-block">
+          <h3>Potential Infrastructure Impact</h3>
+          <p>${esc(story.potential_impact || 'Potential unauthorized access to cloud assets.')}</p>
+        </div>
+      </div>
+
+      <!-- Section C: Attack Reconstruction (Kill-Chain Stages) -->
+      ${stages.length > 0 ? `
+        <h3 style="margin:20px 0 10px 0; font-size:14px;">Reconstructed Attack Stages (${stages.length})</h3>
+        <div>
+          ${stages.map(st => `
+            <div class="stage-card">
+              <div class="stage-header">
+                <span class="stage-badge">${esc(st.stage)}</span>
+                <span class="muted" style="font-size:11px;">Evidence: ${st.evidence_event_ids.length} event(s)</span>
+              </div>
+              <p style="margin:4px 0 6px 0; font-size:12.5px;">${esc(st.description)}</p>
+              <div>
+                ${st.evidence_event_ids.map(eid => `<span class="eid-tag">${esc(eid)}</span>`).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+
+      <!-- Section D: MITRE ATT&CK Mapping & Analysis -->
+      ${mitre.length > 0 ? `
+        <h3 style="margin:20px 0 10px 0; font-size:14px;">MITRE ATT&CK Matrix Corroboration</h3>
+        <div class="story-grid">
+          ${mitre.map(m => `
+            <div class="mitre-card">
+              <div style="font-weight:600; font-size:13px; margin-bottom:4px; display:flex; justify-content:space-between;">
+                <span>${esc(m.technique_name)}</span>
+                <span class="pill sev-HIGH">${esc(m.technique_id)}</span>
+              </div>
+              <p style="font-size:12px; margin:0 0 6px 0;">${esc(m.reason)}</p>
+              <div>
+                ${(m.evidence_event_ids || []).map(eid => `<span class="eid-tag">${esc(eid)}</span>`).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+
+      <!-- Section B: Chronological Event Timeline Explanations -->
+      <h3 style="margin:20px 0 10px 0; font-size:14px;">AI Telemetry Event Explanations (${timelineExpl.length} Events)</h3>
+      <div class="timeline">
+        ${timelineExpl.map(item => `
+          <div class="tl-step">
+            <div class="tl-dot"></div>
+            <div class="tl-time"><span class="eid-tag">${esc(item.event_id)}</span></div>
+            <div class="tl-desc">${esc(item.explanation)}</div>
+          </div>
+        `).join("")}
+      </div>
+
+      <!-- Section E: Recommended SOC Playbook Investigation Steps -->
+      <div class="story-block" style="margin-top:16px;">
+        <h3>Recommended SOC Investigation Steps</h3>
+        <div class="checklist">
+          ${steps.map((step, idx) => `
+            <label><input type="checkbox" id="chk-ai-${incId}-${idx}"> ${esc(step)}</label>
+          `).join("")}
+        </div>
+      </div>
+
+      <!-- Section F: Limitations & Epistemic Boundaries -->
+      ${limits.length > 0 ? `
+        <div class="limitations-box">
+          <h3>Telemetry Limitations & Unconfirmed Assumptions</h3>
+          <ul>
+            ${limits.map(lim => `<li>${esc(lim)}</li>`).join("")}
+          </ul>
+        </div>
+      ` : ""}
+
+      <!-- Section G: Analyst Triage Decisions & Audit Trail -->
+      <div class="story-block" style="margin-top:16px;">
+        <h3>Analyst Triage Decisions & Audit Trail</h3>
+        <div id="audit-trail-${incId}">
+          <span class="muted" style="font-size:12px;">Loading audit trail...</span>
+        </div>
+      </div>
+    `;
+    loadAuditTrail(incId);
+    return;
+  }
+
+  // Fallback: Deterministic 7-Question Story
+  const q = story.investigation_questions || {};
+  const tl = (story.timeline && story.timeline.timeline) || [];
+
+  bodyEl.innerHTML = `
+    <!-- Action Bar -->
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+      <button id="btn-ai-${incId}" class="btn-ai" onclick="generateAiStory('${incId}')">🤖 Generate AI Story (Groq)</button>
+      <span class="muted" style="font-size:11px;">Rule-based Timeline Reconstruction</span>
+    </div>
+
+    ${story.ai_fallback_notice ? `
+      <div class="ai-disclaimer" style="border-color:var(--warn); background:rgba(245,158,11,0.08);">
+        <span>ℹ️</span>
+        <div>
+          <b>AI Fallback Active:</b> ${esc(story.ai_fallback_notice.message)}<br>
+          <span class="muted">Operating in deterministic fallback mode. Configure GROQ_API_KEY to enable LLaMA-powered synthesis.</span>
+        </div>
+      </div>
+    ` : ""}
+
+    <!-- Entity Anchors -->
+    <div class="entity-bar">
+      <span class="entity-chip"><b>Verification Level:</b> ${esc(story.verification_level || 'EVIDENTIARY')}</span>
+      <span class="entity-chip"><b>Confidence:</b> ${Math.round((story.confidence || 0.8) * 100)}%</span>
+      ${story.timeline ? `<span class="entity-chip"><b>Duration:</b> ${story.timeline.duration_minutes.toFixed(1)} min</span>` : ""}
+    </div>
+
+    <!-- The 7 Core Investigation Questions -->
+    <div class="story-grid">
+      <div class="story-block" style="grid-column: 1 / -1; background:var(--card-accent);">
+        <h3>1. What happened?</h3>
+        <p>${esc(q.what_happened || 'Incident telemetry undergoing correlation.')}</p>
+      </div>
+
+      <div class="story-block">
+        <h3>2. When did it happen?</h3>
+        <p>${esc(q.when_did_it_happen || 'N/A')}</p>
+      </div>
+
+      <div class="story-block">
+        <h3>4. Why are they considered related?</h3>
+        <ul>${(q.why_are_they_related || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+      </div>
+
+      <div class="story-block">
+        <h3>6. What could the attacker be attempting?</h3>
+        <p>${esc(q.what_attacker_could_be_attempting || 'N/A')}</p>
+      </div>
+
+      <div class="story-block">
+        <h3>Alternative Benign Explanations</h3>
+        <ul>${(story.alternative_explanations || []).map(a => `<li class="muted">${esc(a)}</li>`).join("")}</ul>
+      </div>
+
+      <div class="story-block" style="grid-column: 1 / -1;">
+        <h3>7. What should the security analyst investigate? (SOC Playbook)</h3>
+        <div class="checklist">
+          ${(q.what_should_analyst_investigate || []).map((item, idx) => `
+            <label><input type="checkbox" id="chk-${incId}-${idx}"> ${esc(item)}</label>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    <!-- Reconstructed Chronological Attack Timeline -->
+    <h3 style="margin:20px 0 10px 0; font-size:14px;">Reconstructed Attack Timeline (${tl.length} Steps)</h3>
+    <div class="timeline">
+      ${tl.map(step => `
+        <div class="tl-step">
+          <div class="tl-dot"></div>
+          <div class="tl-time">${esc(step.time_display)} • <span class="pill sev-${step.severity}">${esc(step.severity)}</span> ${step.mitre_tactic ? `<span class="pill pill-investigating">${esc(step.mitre_tactic)}</span>` : ""}</div>
+          <div class="tl-desc">${esc(step.event_description)}</div>
+          <div class="tl-meta">↳ <b>Correlation:</b> ${esc(step.correlation_explanation)}</div>
+          <div class="tl-ref">Ref: Event ID ${esc(step.original_event_reference.event_id)} (${esc(step.event_source)})</div>
+        </div>
+      `).join("")}
+    </div>
+
+    <!-- Section G: Analyst Triage Decisions & Audit Trail -->
+    <div class="story-block" style="margin-top:16px;">
+      <h3>Analyst Triage Decisions & Audit Trail</h3>
+      <div id="audit-trail-${incId}">
+        <span class="muted" style="font-size:12px;">Loading audit trail...</span>
+      </div>
+    </div>
+  `;
+  loadAuditTrail(incId);
+}
+
+function renderIncidentsList(incidents) {
+  const container = $("incidents-container");
+  if (!incidents || incidents.length === 0) {
+    container.innerHTML = '<div class="card muted" style="text-align:center;padding:24px;">No active correlated security incidents. System operating within normal behavioral baseline.</div>';
+    return;
+  }
+
+  container.innerHTML = incidents.map(inc => {
+    const isExpanded = expandedIncidents.has(inc.incident_id);
+    const sevPill = `<span class="pill sev-${inc.severity}">${esc(inc.severity)}</span>`;
+    const statusPill = `<span class="pill pill-${inc.status.toLowerCase()}">${esc(inc.status)}</span>`;
+
+    return `
+      <div class="incident-card" id="inc-card-${inc.incident_id}">
+        <div class="incident-header" onclick="toggleIncident('${inc.incident_id}')">
+          <div class="incident-title">
+            <span id="inc-icon-${inc.incident_id}">${isExpanded ? "▼" : "▶"}</span>
+            <span>${esc(inc.title)}</span>
+          </div>
+          <div class="incident-badges" onclick="event.stopPropagation()">
+            ${sevPill}
+            <span class="pill pill-investigating">${Math.round(inc.confidence * 100)}% CONFIDENCE</span>
+            <select class="status-select" onchange="updateIncidentStatus('${inc.incident_id}', this.value)">
+              <option value="OPEN" ${inc.status === "OPEN" ? "selected" : ""}>OPEN</option>
+              <option value="INVESTIGATING" ${inc.status === "INVESTIGATING" ? "selected" : ""}>INVESTIGATING</option>
+              <option value="RESOLVED" ${inc.status === "RESOLVED" ? "selected" : ""}>RESOLVED</option>
+              <option value="FALSE_POSITIVE" ${inc.status === "FALSE_POSITIVE" ? "selected" : ""}>FALSE POSITIVE</option>
+            </select>
+          </div>
+        </div>
+        <div class="incident-body" id="inc-body-${inc.incident_id}" style="display:${isExpanded ? 'block' : 'none'};">
+          <p class="muted">Loading investigation story...</p>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  // Re-render bodies of already-expanded items
+  incidents.forEach(inc => {
+    if (expandedIncidents.has(inc.incident_id)) {
+      if (storyCache.has(inc.incident_id)) {
+        renderIncidentStory(inc.incident_id, storyCache.get(inc.incident_id));
+      } else {
+        j("/dashboard-api/incidents/" + inc.incident_id).then(story => {
+          storyCache.set(inc.incident_id, story);
+          renderIncidentStory(inc.incident_id, story);
+        }).catch(() => {});
+      }
+    }
+  });
+}
+
+async function refresh() {
+  try {
+    const [s, w, e, incs] = await Promise.all([
+      j("/dashboard-api/summary"),
+      j("/dashboard-api/windows"),
+      j("/dashboard-api/events?limit=25"),
+      j("/dashboard-api/incidents"),
+    ]);
+
+    $("k-events").textContent = s.events_total;
+    $("k-windows").textContent = s.windows_total;
+    $("k-anom").textContent = s.anomalous_windows;
+    $("k-anom").className = s.anomalous_windows ? "bad" : "ok";
+    $("k-incidents").textContent = (incs && incs.length) || 0;
+    $("k-incidents").className = (incs && incs.length) ? "bad" : "ok";
+    $("k-risk").textContent = s.max_risk.toFixed(2);
+    $("model").textContent = "Model version: " + (s.model_version || "n/a");
+
+    // Render Incidents
+    renderIncidentsList(incs);
+
+    // Render Windows Table
+    $("windows").innerHTML = w.windows.map(x => {
+      const m = x.ml, f = x.features, risk = m ? m.risk : 0;
+      const color = !m ? "var(--muted)" : m.is_anomaly ? "var(--bad)" : risk > 0.3 ? "var(--warn)" : "var(--ok)";
+      const verdict = !m ? '<span class="muted">no score</span>' : m.is_anomaly ? '<span class="pill bad">ANOMALY</span> <span class="muted">' + esc(m.reasons.join("; ")) + '</span>' : '<span class="pill ok">normal</span>';
+      return "<tr><td>" + fmt(x.start) + "</td><td>" + f.event_count + "</td><td>" + f.guardduty_count + "</td><td>" + f.max_severity + "</td><td>" + f.sg_change_count +
+             '</td><td><div class="bar"><i style="width:' + Math.round(risk*100) + "%;background:" + color + '"></i></div></td><td>' + verdict + "</td></tr>";
+    }).join("") || '<tr><td colspan="7" class="muted">No events yet.</td></tr>';
+
+    // Render Events Table
+    $("events").innerHTML = e.map(x => "<tr><td>" + fmt(x.time) + "</td><td>" + esc(x.source) + "</td><td>" + esc(x.type) + "</td><td>" + esc(x.event_name) + "</td><td>" + (x.severity ?? "") + "</td></tr>").join("") || '<tr><td colspan="5" class="muted">No events yet.</td></tr>';
+
+    $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    $("status").textContent = "Error: " + err.message;
+  }
+}
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
